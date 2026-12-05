@@ -23,6 +23,11 @@ import {
   LapAnalysisChart,
   PowerCurveChart,
 } from "@/components/charts/activity-charts";
+import {
+  CP_WINDOW_DAYS,
+  resolveCpWPrime,
+  type ResolvedCp,
+} from "@/lib/calculations/critical-power";
 
 const RouteMap = dynamic(
   () => import("@/components/charts/route-map").then((m) => m.RouteMap),
@@ -100,6 +105,7 @@ export default function ActivityDetailPage() {
   const [zones, setZones] = useState<ZoneData[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [cpModel, setCpModel] = useState<ResolvedCp | null>(null);
 
   async function handleDelete() {
     if (!confirm("Eliminare questa attività? L'operazione non è reversibile.")) return;
@@ -114,18 +120,29 @@ export default function ActivityDetailPage() {
   }
 
   useEffect(() => {
+    function readJson(url: string) {
+      return fetch(url)
+        .then((r) => r.json())
+        .catch(() => null);
+    }
+
     Promise.all([
-      fetch(`/api/activities/${params.id}`).then((r) => r.json()),
-      fetch(`/api/analytics/zones?activityId=${params.id}`).then((r) => r.json()),
+      readJson(`/api/activities/${params.id}`),
+      readJson(`/api/analytics/zones?activityId=${params.id}`),
+      readJson("/api/user/profile"),
+      readJson("/api/analytics/cp-estimate"),
     ])
-      .then(([actData, zonesData]) => {
-        if (actData.success) {
+      .then(([actData, zonesData, profileData, cpData]) => {
+        if (actData?.success) {
           setActivity(actData.data.activity);
           setStreams(actData.data.streams);
         }
-        if (zonesData.success) {
+        if (zonesData?.success) {
           setZones(zonesData.data.zones ?? []);
         }
+        const profile = profileData?.success ? profileData.data : null;
+        const estimate = cpData?.success ? cpData.data : null;
+        setCpModel(resolveCpWPrime(profile, estimate));
       })
       .finally(() => setLoading(false));
   }, [params.id]);
@@ -274,8 +291,33 @@ export default function ActivityDetailPage() {
           <CardHeader>
             <CardTitle className="text-lg">Grafici</CardTitle>
           </CardHeader>
-          <CardContent>
-            <ActivityCharts streams={streams} laps={streams.laps} ftp={derivedFtp} />
+          <CardContent className="space-y-4">
+            <ActivityCharts
+              streams={streams}
+              laps={streams.laps}
+              ftp={derivedFtp}
+              wPrimeBalance={
+                cpModel
+                  ? {
+                      cp: cpModel.cp,
+                      wPrime: cpModel.wPrime,
+                      sourceLabel:
+                        cpModel.source === "profile"
+                          ? "dal profilo"
+                          : `stima ultimi ${CP_WINDOW_DAYS} giorni`,
+                    }
+                  : null
+              }
+            />
+            {!cpModel && streams.power && streams.power.length > 0 && (
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Per il bilancio W&apos; servono CP e W&apos;. Impostali nelle{" "}
+                <Link href="/settings" className="text-blue-600 hover:underline">
+                  impostazioni
+                </Link>{" "}
+                oppure accumula almeno tre sforzi massimali (tra 2 e 20 minuti) negli ultimi {CP_WINDOW_DAYS} giorni.
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

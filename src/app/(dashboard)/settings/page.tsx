@@ -9,11 +9,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
+import {
+  CP_WATTS_MAX,
+  CP_WATTS_MIN,
+  W_PRIME_JOULES_MAX,
+  W_PRIME_JOULES_MIN,
+  cpFitQuality,
+  formatCpDuration,
+  formatKj,
+  type CpEstimate,
+} from "@/lib/calculations/critical-power";
 
 interface UserProfile {
   name: string;
   email: string;
   ftp: number;
+  cp?: number | null;
+  wPrime?: number | null;
   weight: number;
   powerZones: {
     z1: { min: number; max: number };
@@ -50,6 +62,8 @@ export default function SettingsPage() {
   const [name, setName] = useState("");
   const [ftp, setFtp] = useState(200);
   const [weight, setWeight] = useState(70);
+  const [cp, setCp] = useState("");
+  const [wPrimeKj, setWPrimeKj] = useState("");
 
   // FTP suggestion
   const [ftpSuggestion, setFtpSuggestion] = useState<{
@@ -59,6 +73,8 @@ export default function SettingsPage() {
     activityName: string;
     activityDate: string;
   } | null>(null);
+
+  const [cpEstimate, setCpEstimate] = useState<CpEstimate | null>(null);
 
   // Wahoo state
   const [wahooStatus, setWahooStatus] = useState<WahooStatus | null>(null);
@@ -74,6 +90,8 @@ export default function SettingsPage() {
           setName(data.data.name);
           setFtp(data.data.ftp);
           setWeight(data.data.weight);
+          setCp(data.data.cp ? String(data.data.cp) : "");
+          setWPrimeKj(data.data.wPrime ? kjInputFromJoules(data.data.wPrime) : "");
         }
       })
       .finally(() => setLoading(false));
@@ -85,6 +103,10 @@ export default function SettingsPage() {
     fetch("/api/analytics/ftp-suggestion")
       .then((res) => res.json())
       .then((data) => { if (data.success && data.data) setFtpSuggestion(data.data); });
+
+    fetch("/api/analytics/cp-estimate")
+      .then((res) => res.json())
+      .then((data) => { if (data.success && data.data) setCpEstimate(data.data); });
 
     // Handle OAuth redirect result
     const params = new URLSearchParams(window.location.search);
@@ -109,7 +131,13 @@ export default function SettingsPage() {
       const res = await fetch("/api/user/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, ftp, weight }),
+        body: JSON.stringify({
+          name,
+          ftp,
+          weight,
+          cp: cp.trim() === "" ? null : Math.round(Number(cp)),
+          wPrime: wPrimeKj.trim() === "" ? null : Math.round(Number(wPrimeKj) * 1000),
+        }),
       });
 
       const data = await res.json();
@@ -122,7 +150,11 @@ export default function SettingsPage() {
         // Refresh profile to get new power zones
         const refreshRes = await fetch("/api/user/profile");
         const refreshData = await refreshRes.json();
-        if (refreshData.success) setProfile(refreshData.data);
+        if (refreshData.success) {
+          setProfile(refreshData.data);
+          setCp(refreshData.data.cp ? String(refreshData.data.cp) : "");
+          setWPrimeKj(refreshData.data.wPrime ? kjInputFromJoules(refreshData.data.wPrime) : "");
+        }
       } else {
         toast({
           title: "Errore",
@@ -262,6 +294,31 @@ export default function SettingsPage() {
               />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="cp">CP (Watt)</Label>
+              <Input
+                id="cp"
+                type="number"
+                value={cp}
+                onChange={(e) => setCp(e.target.value)}
+                min={CP_WATTS_MIN}
+                max={CP_WATTS_MAX}
+                placeholder="es. 250"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="wPrime">W&apos; (kJ)</Label>
+              <Input
+                id="wPrime"
+                type="number"
+                value={wPrimeKj}
+                onChange={(e) => setWPrimeKj(e.target.value)}
+                min={W_PRIME_JOULES_MIN / 1000}
+                max={W_PRIME_JOULES_MAX / 1000}
+                step={0.1}
+                placeholder="es. 18.5"
+              />
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="weight">Peso (kg)</Label>
               <Input
                 id="weight"
@@ -274,6 +331,9 @@ export default function SettingsPage() {
               />
             </div>
           </div>
+          <p className="text-xs text-gray-500">
+            CP e W&apos; non modificano l&apos;FTP. Se li lasci vuoti, il bilancio W&apos; sull&apos;attività usa la stima automatica.
+          </p>
           {ftpSuggestion && ftpSuggestion.suggestedFtp !== ftp && (
             <div className="flex items-center justify-between gap-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-3 py-2.5">
               <div className="flex items-start gap-2">
@@ -298,8 +358,28 @@ export default function SettingsPage() {
               </Button>
             </div>
           )}
+          {cpEstimate && (
+            <CpEstimatePanel
+              estimate={cpEstimate}
+              cp={cp}
+              wPrimeKj={wPrimeKj}
+              profileCp={profile?.cp}
+              profileWPrime={profile?.wPrime}
+              onApply={(nextCp, nextWPrimeKj) => {
+                setCp(nextCp);
+                setWPrimeKj(nextWPrimeKj);
+              }}
+            />
+          )}
           <div className="text-sm text-gray-500">
             W/kg: <span className="font-semibold tabular-nums">{weight > 0 ? (ftp / weight).toFixed(2) : "0"}</span>
+            {cp.trim() !== "" && weight > 0 && Number(cp) > 0 && (
+              <>
+                {" · "}
+                CP/kg:{" "}
+                <span className="font-semibold tabular-nums">{(Number(cp) / weight).toFixed(2)}</span>
+              </>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -530,5 +610,135 @@ export default function SettingsPage() {
         )}
       </Button>
     </div>
+  );
+}
+
+function kjInputFromJoules(joules: number): string {
+  return String(Math.round(joules / 100) / 10);
+}
+
+function formatItDate(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function valuesMatchEstimate(cpValue: string, wPrimeKjValue: string, estimate: CpEstimate): boolean {
+  if (!estimate.sufficient || estimate.cp == null || estimate.wPrime == null) return false;
+  const formCp = cpValue.trim() === "" ? NaN : Math.round(Number(cpValue));
+  const formW = wPrimeKjValue.trim() === "" ? NaN : Math.round(Number(wPrimeKjValue) * 1000);
+  if (!Number.isFinite(formCp) || !Number.isFinite(formW)) return false;
+  return formCp === estimate.cp && Math.abs(formW - estimate.wPrime) <= 50;
+}
+
+function CpEstimatePanel({
+  estimate,
+  cp,
+  wPrimeKj,
+  profileCp,
+  profileWPrime,
+  onApply,
+}: {
+  estimate: CpEstimate;
+  cp: string;
+  wPrimeKj: string;
+  profileCp?: number | null;
+  profileWPrime?: number | null;
+  onApply: (cp: string, wPrimeKj: string) => void;
+}) {
+  const from = formatItDate(estimate.earliestDate);
+  const to = formatItDate(estimate.latestDate);
+  const dateLabel = from && to ? (from === to ? from : `${from} – ${to}`) : null;
+  const quality = cpFitQuality(estimate.powerRmse);
+  const formMatches = valuesMatchEstimate(cp, wPrimeKj, estimate);
+  const profileMatches =
+    estimate.cp != null &&
+    estimate.wPrime != null &&
+    profileCp === estimate.cp &&
+    profileWPrime != null &&
+    Math.abs(profileWPrime - estimate.wPrime) <= 50;
+
+  if (!estimate.sufficient) {
+    return (
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/40 px-3 py-2.5 space-y-1.5">
+        <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Stima CP non disponibile</p>
+        <p className="text-xs text-zinc-600 dark:text-zinc-300">
+          {estimate.message} Ultimi {estimate.windowDays} giorni, {estimate.activityCount} attività con curva di potenza.
+        </p>
+        {estimate.points.length > 0 && <CpPointList points={estimate.points} />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-3 py-2.5 space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2">
+          <Lightbulb className="h-4 w-4 text-blue-500 mt-0.5 flex-shrink-0" />
+          <div className="text-sm space-y-1">
+            <p className="font-semibold text-blue-700 dark:text-blue-300">
+              CP stimato: {estimate.cp} W · W&apos; {estimate.wPrime != null ? formatKj(estimate.wPrime) : "—"} kJ
+            </p>
+            <p className="text-xs text-blue-600 dark:text-blue-400">
+              {estimate.pointCount} durate
+              {estimate.minDuration != null && estimate.maxDuration != null
+                ? ` · ${formatCpDuration(estimate.minDuration)}–${formatCpDuration(estimate.maxDuration)}`
+                : ""}
+              {" · "}ultimi {estimate.windowDays} giorni
+              {dateLabel ? ` · ${dateLabel}` : ""}
+              {estimate.activityCount > 0 ? ` · ${estimate.activityCount} attività` : ""}
+            </p>
+            <p className="text-xs text-blue-600 dark:text-blue-400">
+              Modello: lavoro = CP·t + W&apos;
+              {quality ? ` · adattamento ${quality}` : ""}
+              {estimate.rSquared != null ? ` · R² ${estimate.rSquared.toFixed(3)}` : ""}
+              {estimate.powerRmse != null ? ` · scarto ${estimate.powerRmse} W` : ""}
+              {estimate.cpStdError != null && estimate.wPrimeStdError != null
+                ? ` · ±${estimate.cpStdError} W, ±${formatKj(estimate.wPrimeStdError)} kJ`
+                : ""}
+            </p>
+            <p className="text-xs text-blue-600/90 dark:text-blue-400/90">
+              Migliori potenze medie del periodo. La stima regge se quelle durate sono state sforzi massimali.
+              Accettarla non cambia l&apos;FTP.
+            </p>
+          </div>
+        </div>
+        {estimate.cp != null && estimate.wPrime != null && !formMatches && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40 flex-shrink-0"
+            onClick={() => onApply(String(estimate.cp), kjInputFromJoules(estimate.wPrime ?? 0))}
+          >
+            Applica
+          </Button>
+        )}
+      </div>
+      {profileMatches ? (
+        <p className="text-xs text-blue-700 dark:text-blue-300">Questa stima è già nel profilo.</p>
+      ) : formMatches ? (
+        <p className="text-xs text-blue-700 dark:text-blue-300">
+          Valori inseriti. Premi Salva impostazioni per memorizzarli.
+        </p>
+      ) : null}
+      <CpPointList points={estimate.points} />
+    </div>
+  );
+}
+
+function CpPointList({ points }: { points: CpEstimate["points"] }) {
+  if (points.length === 0) return null;
+  return (
+    <ul className="space-y-0.5">
+      {points.map((point) => (
+        <li key={point.duration} className="text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
+          {formatCpDuration(point.duration)} · {point.power} W
+          {point.predictedPower != null ? ` · modello ${point.predictedPower} W` : ""}
+          {point.activityName ? ` · ${point.activityName}` : ""}
+          {point.activityDate ? ` · ${formatItDate(point.activityDate)}` : ""}
+        </li>
+      ))}
+    </ul>
   );
 }

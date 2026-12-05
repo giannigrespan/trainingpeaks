@@ -12,12 +12,14 @@ import {
   ResponsiveContainer,
   ReferenceLine,
   LineChart,
+  AreaChart,
   BarChart,
   Bar,
   Cell,
   Brush,
 } from "recharts";
 import type { PowerCurvePoint } from "@/types";
+import { calculateWPrimeBalance, formatKj } from "@/lib/calculations/critical-power";
 
 interface StreamData {
   power: number[];
@@ -53,6 +55,11 @@ function useDarkMode() {
     return () => obs.disconnect();
   }, []);
   return isDark;
+}
+
+/** Same point budget as the power chart, so W′ balance shares its time grid. */
+function activityChartStep(sampleCount: number): number {
+  return Math.max(1, Math.floor((sampleCount || 1) / 600));
 }
 
 function formatTime(seconds: number) {
@@ -93,17 +100,23 @@ export function ActivityCharts({
   streams,
   laps,
   ftp,
+  wPrimeBalance,
 }: {
   streams: StreamData;
   laps?: number[];
   ftp?: number;
+  wPrimeBalance?: {
+    cp: number;
+    wPrime: number;
+    sourceLabel: string;
+  } | null;
 }) {
   const isDark = useDarkMode();
   const [active, setActive] = useState<Set<SeriesKey>>(new Set<SeriesKey>(["power"]));
   const [brushRange, setBrushRange] = useState<{ startIndex: number; endIndex: number } | null>(null);
   const lapMarkers = laps ?? [];
   const samplingRate = streams.samplingRate ?? 1;
-  const step = Math.max(1, Math.floor((streams.power.length || 1) / 600));
+  const step = activityChartStep(streams.power.length);
 
   const gridColor  = isDark ? "#374151" : "#f0f0f0";
   const brushFill  = isDark ? "#1f2937" : "#f8fafc";
@@ -333,6 +346,18 @@ export function ActivityCharts({
               />
             </ComposedChart>
           </ResponsiveContainer>
+
+          {wPrimeBalance && streams.power.length > 0 && (
+            <div className="mt-4 border-t border-zinc-100 dark:border-zinc-800 pt-4">
+              <WPrimeBalanceChart
+                power={streams.power}
+                samplingRate={samplingRate}
+                cp={wPrimeBalance.cp}
+                wPrime={wPrimeBalance.wPrime}
+                sourceLabel={wPrimeBalance.sourceLabel}
+              />
+            </div>
+          )}
         </div>
 
         {selectionStats && (
@@ -473,19 +498,134 @@ export function LapAnalysisChart({
   );
 }
 
+// ─── W′ balance (Skiba) ──────────────────────────────────────────────────────
+
+export function WPrimeBalanceChart({
+  power,
+  samplingRate,
+  cp,
+  wPrime,
+  sourceLabel,
+}: {
+  power: number[];
+  samplingRate: number;
+  cp: number;
+  wPrime: number;
+  sourceLabel: string;
+}) {
+  const isDark = useDarkMode();
+  const gridColor = isDark ? "#374151" : "#f0f0f0";
+  const axisColor = isDark ? "#9ca3af" : "#6b7280";
+
+  const model = useMemo(
+    () => calculateWPrimeBalance(power, samplingRate, cp, wPrime),
+    [power, samplingRate, cp, wPrime]
+  );
+
+  const chart = useMemo(() => {
+    if (!model) return [];
+    const step = activityChartStep(power.length);
+    const points: { time: number; wBal: number }[] = [];
+    for (let i = 0; i < model.balance.length; i += step) {
+      points.push({
+        time: i * samplingRate,
+        wBal: Math.round((model.balance[i] / 1000) * 100) / 100,
+      });
+    }
+    return points;
+  }, [model, power.length, samplingRate]);
+
+  if (!model || chart.length === 0) return null;
+
+  const minKj = formatKj(model.minJoules);
+  const tankKj = Number(formatKj(wPrime));
+  let markerTime = chart[0].time;
+  let markerDistance = Infinity;
+  for (const point of chart) {
+    const distance = Math.abs(point.time - model.minTimeSec);
+    if (distance < markerDistance) {
+      markerDistance = distance;
+      markerTime = point.time;
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Bilancio W&apos;</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            Modello di Skiba · CP {cp} W · W&apos; {formatKj(wPrime)} kJ ({sourceLabel})
+          </p>
+        </div>
+        <div className="rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 px-3 py-1.5 text-right">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-teal-700 dark:text-teal-300">
+            Minimo W&apos;
+          </p>
+          <p className="text-sm font-semibold tabular-nums text-teal-900 dark:text-teal-100">
+            {minKj} kJ · {formatTime(model.minTimeSec)}
+          </p>
+        </div>
+      </div>
+      <ResponsiveContainer width="100%" height={220}>
+        <AreaChart data={chart}>
+          <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+          <XAxis
+            dataKey="time"
+            tick={{ fontSize: 11, fill: axisColor }}
+            tickFormatter={formatTime}
+          />
+          <YAxis
+            tick={{ fontSize: 11, fill: axisColor }}
+            width={45}
+            domain={[0, Math.ceil(Math.max(tankKj, 1) * 1.08 * 10) / 10]}
+          />
+          <Tooltip
+            contentStyle={{
+              backgroundColor: isDark ? "#1f2937" : "#ffffff",
+              borderColor: isDark ? "#374151" : "#e5e7eb",
+              color: isDark ? "#f3f4f6" : "#111827",
+              fontSize: 12,
+            }}
+            labelFormatter={(label) => formatTime(Number(label))}
+            formatter={(val: number | undefined) =>
+              val != null ? [`${val} kJ`, "W'"] : ["—", "W'"]
+            }
+          />
+          <Area
+            type="monotone"
+            dataKey="wBal"
+            stroke="#0D9488"
+            strokeWidth={2}
+            fill="#0D9488"
+            fillOpacity={0.18}
+            dot={false}
+            isAnimationActive={false}
+          />
+          <ReferenceLine
+            x={markerTime}
+            stroke="#E11D48"
+            strokeDasharray="4 2"
+            label={{
+              value: "min",
+              position: "insideTopRight",
+              fontSize: 10,
+              fill: "#E11D48",
+            }}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 // ─── Power Curve Chart ────────────────────────────────────────────────────────
 
-const DURATION_LABELS: Record<number, string> = {
-  1: "1s",
-  5: "5s",
-  10: "10s",
-  30: "30s",
-  60: "1min",
-  300: "5min",
-  600: "10min",
-  1200: "20min",
-  3600: "60min",
-};
+function formatCurveDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds % 60 === 0) return `${seconds / 60}min`;
+  return `${seconds}s`;
+}
 
 export function PowerCurveChart({ powerCurve }: { powerCurve: PowerCurvePoint[] }) {
   const isDark = useDarkMode();
@@ -493,7 +633,7 @@ export function PowerCurveChart({ powerCurve }: { powerCurve: PowerCurvePoint[] 
   const axisColor = isDark ? "#9ca3af" : "#6b7280";
 
   const data = powerCurve.map((p) => ({
-    label: DURATION_LABELS[p.duration] || `${p.duration}s`,
+    label: formatCurveDuration(p.duration),
     power: p.power,
   }));
 

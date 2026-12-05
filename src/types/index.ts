@@ -4,6 +4,10 @@ export interface User {
   name: string;
   password?: string;
   ftp: number;
+  /** Critical power in watts. Absent until the athlete saves a value. */
+  cp?: number | null;
+  /** Anaerobic work capacity W′ in joules. */
+  wPrime?: number | null;
   weight: number;
   powerZones: PowerZones;
   hrZones: HRZones;
@@ -71,6 +75,8 @@ export interface ActivityStream {
   distance: number[];
   lat: number[];
   lng: number[];
+  /** Seconds represented by each sample. Stored streams use 5. */
+  samplingRate?: number;
 }
 
 export interface FitnessTracking {
