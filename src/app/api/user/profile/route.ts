@@ -4,6 +4,27 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { getDb } from "@/lib/mongodb";
 import { generatePowerZones } from "@/lib/cycling-metrics";
+import {
+  CP_WATTS_MAX,
+  CP_WATTS_MIN,
+  W_PRIME_JOULES_MAX,
+  W_PRIME_JOULES_MIN,
+} from "@/lib/calculations/critical-power";
+
+function readBoundedNumber(
+  value: unknown,
+  min: number,
+  max: number
+): { ok: true; value: number | null } | { ok: false } {
+  if (value === null) return { ok: true, value: null };
+  if (typeof value === "string" && value.trim() === "") return { ok: true, value: null };
+  const numeric = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  if (!Number.isFinite(numeric)) return { ok: false };
+  if (numeric <= 0) return { ok: true, value: null };
+  const rounded = Math.round(numeric);
+  if (rounded < min || rounded > max) return { ok: false };
+  return { ok: true, value: rounded };
+}
 
 export async function GET() {
   try {
@@ -59,13 +80,39 @@ export async function PUT(req: NextRequest) {
     const updates = await req.json();
     const db = await getDb();
 
-    const allowedFields = ["name", "ftp", "weight", "powerZones", "hrZones"];
+    const allowedFields = ["name", "ftp", "weight", "powerZones", "hrZones", "cp", "wPrime"];
     const sanitized: Record<string, unknown> = {};
 
     for (const key of allowedFields) {
+      if (key === "cp" || key === "wPrime") continue;
       if (updates[key] !== undefined) {
         sanitized[key] = updates[key];
       }
+    }
+
+    if ("cp" in updates) {
+      const parsed = readBoundedNumber(updates.cp, CP_WATTS_MIN, CP_WATTS_MAX);
+      if (!parsed.ok) {
+        return NextResponse.json(
+          { success: false, error: `CP deve essere tra ${CP_WATTS_MIN} e ${CP_WATTS_MAX} W` },
+          { status: 400 }
+        );
+      }
+      sanitized.cp = parsed.value;
+    }
+
+    if ("wPrime" in updates) {
+      const parsed = readBoundedNumber(updates.wPrime, W_PRIME_JOULES_MIN, W_PRIME_JOULES_MAX);
+      if (!parsed.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `W' deve essere tra ${W_PRIME_JOULES_MIN / 1000} e ${W_PRIME_JOULES_MAX / 1000} kJ`,
+          },
+          { status: 400 }
+        );
+      }
+      sanitized.wPrime = parsed.value;
     }
 
     // Auto-generate power zones if FTP changed and zones not provided

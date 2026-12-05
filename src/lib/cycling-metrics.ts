@@ -56,10 +56,14 @@ export function calculateTSS(
 }
 
 /**
- * Calculate Power Curve - best average power for given durations
+ * Best average power for fixed sample windows.
+ * `duration` counts samples, so this expects the 1 Hz series from import.
+ * A stored stream with samplingRate 5 is one sample every 5 seconds: passing
+ * it here would treat a 180-sample window as 3 minutes when it is 15.
+ * 2, 8 and 12 min are included for the CP fit (about 2–20 min).
  */
 export function calculatePowerCurve(powerData: number[]): PowerCurvePoint[] {
-  const durations = [1, 5, 10, 30, 60, 180, 300, 600, 900, 1200, 3600];
+  const durations = [1, 5, 10, 30, 60, 120, 180, 300, 480, 600, 720, 900, 1200, 3600];
   const curve: PowerCurvePoint[] = [];
 
   for (const duration of durations) {

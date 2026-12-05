@@ -14,3 +14,12 @@ export {
   updateFitnessFromDate,
   getTSBZone,
 } from './fitness-metrics';
+
+export {
+  fitCriticalPower,
+  resolveCpWPrime,
+  calculateWPrimeBalance,
+  formatCpDuration,
+  formatKj,
+  cpFitQuality,
+} from './critical-power';
