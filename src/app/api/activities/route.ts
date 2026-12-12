@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { listActivities } from "@/lib/activity-access";
 import { getDb } from "@/lib/mongodb";
 import { calculateNormalizedPower, calculateIntensityFactor, calculateTSS } from "@/lib/cycling-metrics";
 import { ObjectId } from "mongodb";
@@ -24,27 +25,15 @@ export async function GET(req: NextRequest) {
     const from = searchParams.get("from");
     const to = searchParams.get("to");
 
-    const db = await getDb();
     const userId = (session.user as { id: string }).id;
-
-    const query: Record<string, unknown> = { userId };
-    if (from || to) {
-      const dateFilter: Record<string, Date> = {};
-      if (from) dateFilter.$gte = new Date(from);
-      if (to) dateFilter.$lte = new Date(to);
-      query.activityDate = dateFilter;
-    }
-
-    const [activities, total] = await Promise.all([
-      db
-        .collection("activities")
-        .find(query)
-        .sort({ [sort]: order })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .toArray(),
-      db.collection("activities").countDocuments(query),
-    ]);
+    const { activities, total } = await listActivities({
+      userId,
+      page,
+      limit,
+      sort: { [sort]: order },
+      from,
+      to,
+    });
 
     return NextResponse.json({
       success: true,
