@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { ObjectId } from "mongodb";
+import { getActivityWithStreams } from "@/lib/activity-access";
 import { authOptions } from "@/lib/auth";
 import { getDb } from "@/lib/mongodb";
 
@@ -18,28 +19,19 @@ export async function GET(
       );
     }
 
-    const db = await getDb();
     const userId = (session.user as { id: string }).id;
+    const detail = await getActivityWithStreams(userId, params.id);
 
-    const activity = await db.collection("activities").findOne({
-      _id: new ObjectId(params.id),
-      userId,
-    });
-
-    if (!activity) {
+    if (!detail) {
       return NextResponse.json(
         { success: false, error: "Attività non trovata" },
         { status: 404 }
       );
     }
 
-    const streams = await db.collection("activity_streams").findOne({
-      activityId: params.id,
-    });
-
     return NextResponse.json({
       success: true,
-      data: { activity, streams },
+      data: detail,
     });
   } catch (error) {
     console.error("Get activity error:", error);
