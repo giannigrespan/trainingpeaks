@@ -56,6 +56,15 @@ export interface Activity {
   startLocation?: { lat: number; lng: number };
   fileUrl?: string;
   createdAt: Date;
+  /** Written by the coach agent. Absent until an analysis is stored. */
+  coachAnalysis?: CoachAnalysis;
+}
+
+export interface CoachAnalysis {
+  /** Markdown, typically Italian. */
+  text: string;
+  updatedAt: Date;
+  source?: string;
 }
 
 export interface PowerCurvePoint {

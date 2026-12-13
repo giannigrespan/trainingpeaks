@@ -19,6 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PMCChart } from "@/components/charts/pmc-chart";
+import { hasCoachAnalysis } from "@/lib/coach-analysis";
 import {
   LineChart,
   Line,
@@ -41,6 +42,7 @@ interface ActivitySummary {
   normalizedPower: number;
   avgPower: number;
   intensityFactor: number;
+  coachAnalysis?: { text?: string } | null;
 }
 
 interface PowerCurvePoint {
@@ -385,6 +387,11 @@ function DashboardContent() {
                 <p className="text-xs text-zinc-400">
                   {format(new Date(lastActivity.activityDate), "d MMMM yyyy", { locale: it })}
                 </p>
+                {hasCoachAnalysis(lastActivity.coachAnalysis) ? (
+                  <p className="text-xs font-medium text-violet-600 dark:text-violet-400">
+                    Analisi del coach
+                  </p>
+                ) : null}
                 <div className="space-y-2 pt-1">
                   {[
                     { label: "Durata", value: formatDuration(lastActivity.duration) },
@@ -466,6 +473,11 @@ function DashboardContent() {
                       <p className="text-xs text-zinc-400 flex items-center gap-1.5 mt-0.5">
                         <Clock className="h-3 w-3" />
                         {formatDuration(activity.duration)} · {(activity.distance / 1000).toFixed(1)} km
+                        {hasCoachAnalysis(activity.coachAnalysis) ? (
+                          <span className="font-medium text-violet-600 dark:text-violet-400">
+                            · Analisi
+                          </span>
+                        ) : null}
                       </p>
                     </div>
                   </div>

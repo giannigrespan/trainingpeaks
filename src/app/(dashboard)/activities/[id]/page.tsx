@@ -16,7 +16,9 @@ import {
   Route,
   Trash2,
 } from "lucide-react";
+import { CoachAnalysisCard } from "@/components/coach-analysis-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { hasCoachAnalysis } from "@/lib/coach-analysis";
 import { Badge } from "@/components/ui/badge";
 import {
   ActivityCharts,
@@ -58,6 +60,11 @@ interface ActivityDetail {
   maxSpeed: number;
   calories: number;
   powerCurve: { duration: number; power: number }[];
+  coachAnalysis?: {
+    text: string;
+    updatedAt?: string;
+    source?: string;
+  } | null;
 }
 
 interface StreamData {
@@ -217,6 +224,16 @@ export default function ActivityDetailPage() {
           </div>
         </div>
       </div>
+
+      {hasCoachAnalysis(activity.coachAnalysis) ? (
+        <CoachAnalysisCard
+          analysis={{
+            text: activity.coachAnalysis.text,
+            updatedAt: activity.coachAnalysis.updatedAt,
+            source: activity.coachAnalysis.source,
+          }}
+        />
+      ) : null}
 
       {/* GPS Route Map — shown at top when available */}
       {streams?.lat && streams.lat.length > 1 && streams.lng && (

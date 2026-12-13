@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { listActivities } from "@/lib/activity-access";
 import { withAgentRead } from "@/lib/agent-auth";
+import { toAgentRideSummary } from "@/lib/coach-analysis";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -24,6 +25,7 @@ function parseBound(raw: string | null): Date | null {
 /**
  * GET /api/agent/rides?from=&to=&limit=
  * Read-only summary list for the configured owner, newest first.
+ * Includes hasCoachAnalysis and omits the coachAnalysis markdown body.
  */
 export async function GET(req: NextRequest) {
   return withAgentRead(req, async (userId) => {
@@ -51,10 +53,7 @@ export async function GET(req: NextRequest) {
       summary: true,
     });
 
-    const data = activities.map((activity) => ({
-      ...activity,
-      id: activity._id.toString(),
-    }));
+    const data = activities.map((activity) => toAgentRideSummary(activity));
 
     return NextResponse.json({
       success: true,
