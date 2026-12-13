@@ -1,33 +1,14 @@
-import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { agentTokenStatus } from "@/lib/agent-token";
 import { getDb } from "@/lib/mongodb";
 
-const MAX_TOKEN_LENGTH = 4096;
+export { bearerTokenMatches } from "@/lib/agent-token";
 
 export class AgentOwnerError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AgentOwnerError";
   }
-}
-
-/**
- * Constant-time bearer check. Digests are hashed first so unequal lengths
- * still compare with timingSafeEqual (it throws when buffer lengths differ).
- */
-export function bearerTokenMatches(provided: string, expected: string): boolean {
-  if (
-    provided.length === 0 ||
-    expected.length === 0 ||
-    provided.length > MAX_TOKEN_LENGTH ||
-    expected.length > MAX_TOKEN_LENGTH
-  ) {
-    return false;
-  }
-
-  const providedDigest = createHash("sha256").update(provided).digest();
-  const expectedDigest = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(providedDigest, expectedDigest);
 }
 
 function readBearerToken(req: NextRequest): string | null {
@@ -43,13 +24,24 @@ export function unauthorizedAgentResponse(): NextResponse {
 
 /** 401 when AGENT_READ_TOKEN is unset or the bearer token does not match. */
 export function authorizeAgentRequest(req: NextRequest): NextResponse | null {
-  const expected = process.env.AGENT_READ_TOKEN;
-  if (!expected) return unauthorizedAgentResponse();
+  const status = agentTokenStatus(process.env.AGENT_READ_TOKEN, readBearerToken(req));
+  if (status !== "ok") return unauthorizedAgentResponse();
+  return null;
+}
 
-  const provided = readBearerToken(req);
-  if (!provided || !bearerTokenMatches(provided, expected)) {
-    return unauthorizedAgentResponse();
+/**
+ * 503 when AGENT_WRITE_TOKEN is unset. 401 when the bearer token does not match.
+ * The read token is not accepted here.
+ */
+export function authorizeAgentWriteRequest(req: NextRequest): NextResponse | null {
+  const status = agentTokenStatus(process.env.AGENT_WRITE_TOKEN, readBearerToken(req));
+  if (status === "unconfigured") {
+    return NextResponse.json(
+      { success: false, error: "Agent write is not configured" },
+      { status: 503 }
+    );
   }
+  if (status === "unauthorized") return unauthorizedAgentResponse();
   return null;
 }
 
@@ -111,6 +103,28 @@ export async function withAgentRead(
     console.error("Agent read API error:", error);
     return NextResponse.json(
       { success: false, error: "Failed to read training data" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function withAgentWrite(
+  req: NextRequest,
+  handler: (userId: string) => Promise<NextResponse>
+): Promise<NextResponse> {
+  const denied = authorizeAgentWriteRequest(req);
+  if (denied) return denied;
+
+  try {
+    const userId = await resolveAgentUserId();
+    return await handler(userId);
+  } catch (error) {
+    if (error instanceof AgentOwnerError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
+    console.error("Agent write API error:", error);
+    return NextResponse.json(
+      { success: false, error: "Failed to update coach analysis" },
       { status: 500 }
     );
   }

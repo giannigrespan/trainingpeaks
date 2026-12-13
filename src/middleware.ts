@@ -16,11 +16,12 @@ const PUBLIC_PREFIXES = [
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // Bearer-token read API. Session middleware must not redirect it to /login.
-  const isAgentRead =
+  // Bearer-token agent API (reads and coach-analysis writes).
+  // Session middleware must not redirect it to /login.
+  const isAgentApi =
     pathname === "/api/agent" || pathname.startsWith("/api/agent/");
 
-  if (isAgentRead || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) {
+  if (isAgentApi || PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) {
     return NextResponse.next();
   }
 

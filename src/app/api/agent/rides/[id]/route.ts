@@ -8,6 +8,7 @@ const OBJECT_ID = /^[a-fA-F0-9]{24}$/;
 /**
  * GET /api/agent/rides/[id]
  * Same payload as GET /api/activities/[id]: { activity, streams }.
+ * activity.coachAnalysis is present only after a note has been stored.
  */
 export async function GET(
   req: NextRequest,

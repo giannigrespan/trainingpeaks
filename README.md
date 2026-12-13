@@ -29,23 +29,26 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Agent read API
+## Agent API
 
-Read-only HTTP API for an external assistant. These routes never insert, update, or delete data and never start a Wahoo sync. They are excluded from the NextAuth middleware redirect (`src/middleware.ts`); a session cookie is not accepted.
+HTTP API for an external assistant. Read routes never insert, update, or delete data and never start a Wahoo sync. `PUT` and `DELETE /api/agent/rides/[id]/analysis` are the only writes, and they change only `coachAnalysis`. Agent routes are excluded from the NextAuth middleware redirect (`src/middleware.ts`); a session cookie is not accepted.
 
-Every request must send:
+Read requests must send:
 
 ```http
 Authorization: Bearer <AGENT_READ_TOKEN>
 ```
 
-The token is compared in constant time to the `AGENT_READ_TOKEN` environment variable. A missing variable, a missing header, or a mismatch all return `401` with `{ "success": false, "error": "Unauthorized" }`.
+The read token is compared in constant time to `AGENT_READ_TOKEN`. A missing variable, a missing header, or a mismatch all return `401` with `{ "success": false, "error": "Unauthorized" }`.
+
+Write requests must send `Authorization: Bearer <AGENT_WRITE_TOKEN>`. That secret is separate and is compared the same way. If `AGENT_WRITE_TOKEN` is unset, write routes return `503` and do not modify anything. A missing or wrong write token returns `401`.
 
 Rides are always scoped to one user:
 
 | Variable | Role |
 | --- | --- |
-| `AGENT_READ_TOKEN` | Required shared secret. If unset, the API returns 401. |
+| `AGENT_READ_TOKEN` | Required shared secret for `GET` routes. If unset, those routes return 401. |
+| `AGENT_WRITE_TOKEN` | Separate shared secret for `PUT` and `DELETE /api/agent/rides/[id]/analysis`. If unset, those routes return 503. The read token cannot write. |
 | `AGENT_USER_ID` | `users._id` hex string. Used when set. |
 | `AGENT_USER_EMAIL` | Used only when `AGENT_USER_ID` is unset. Looked up in `users.email`. |
 
@@ -59,7 +62,7 @@ Summary list, newest `activityDate` first. Default `limit` is 20. A non-numeric 
 
 `meta.total` is the number of matching rides. `meta.count` is how many this response includes. `powerCurve` is omitted here (it is large); it is present on the detail route and summarized by the power-curve route.
 
-Each item includes `id` (same value as `_id`) plus the stored summary fields, including whatever else is on the activity document:
+Each item includes `id` (same value as `_id`), `hasCoachAnalysis` (boolean), and the stored summary fields, including whatever else is on the activity document. The `coachAnalysis` markdown body is omitted from this list; read it from the detail route.
 
 | Field | Meaning |
 | --- | --- |
@@ -76,6 +79,7 @@ Each item includes `id` (same value as `_id`) plus the stored summary fields, in
 | `maxSpeed` | km/h (max of the speed stream) |
 | `calories` | kcal |
 | `source`, `workoutId`, `wahooWorkoutId`, `createdAt` | Present when stored |
+| `hasCoachAnalysis` | `true` when `coachAnalysis.text` is a non-empty string |
 
 ### `GET /api/agent/rides/[id]`
 
@@ -85,7 +89,46 @@ Same body as `GET /api/activities/[id]`:
 { "success": true, "data": { "activity": {}, "streams": {} } }
 ```
 
-`activity` is the full activity document, including `powerCurve`. `streams` is the `activity_streams` document (5-second samples): `timestamp` (unix seconds), `power`, `heartRate`, `cadence`, `speed` (km/h), `altitude` (meters), `distance` (meters), `lat`, `lng`, `laps` (elapsed seconds), and `samplingRate` (5). `streams` is `null` when no stream was stored. An unknown or malformed id returns `404`. Another user's id returns `404`.
+`activity` is the full activity document, including `powerCurve`. When a coach note is stored, `activity.coachAnalysis` is `{ "text": "<markdown>", "updatedAt": "<ISO-8601>", "source": "agent" }`. The field is absent when no note is stored. `streams` is the `activity_streams` document (5-second samples): `timestamp` (unix seconds), `power`, `heartRate`, `cadence`, `speed` (km/h), `altitude` (meters), `distance` (meters), `lat`, `lng`, `laps` (elapsed seconds), and `samplingRate` (5). `streams` is `null` when no stream was stored. An unknown or malformed id returns `404`. Another user's id returns `404`.
+
+### `PUT /api/agent/rides/[id]/analysis`
+
+Stores a coach note on one ride. Requires `Authorization: Bearer <AGENT_WRITE_TOKEN>` and `Content-Type: application/json`.
+
+```json
+{ "text": "**Soglia** ben gestita.\n- Tenuta in Z4 per 20 minuti" }
+```
+
+`text` must be a string of at most 20000 characters (JavaScript string length, counted before trimming). The stored value is trimmed, and that trimmed value must be non-empty. Any other body field, including `source`, is ignored. The server sets `source` to `"agent"` and `updatedAt` to the current time. Only `coachAnalysis` is written.
+
+| Status | When |
+| --- | --- |
+| 200 | `{ "success": true, "data": { "coachAnalysis": { "text", "updatedAt", "source": "agent" } } }` |
+| 400 | Invalid JSON, or `text` missing, not a string, empty, or longer than 20000 characters |
+| 401 | Missing or wrong bearer token. `{ "success": false, "error": "Unauthorized" }` |
+| 404 | Unknown id, malformed id, or a ride that belongs to someone else. `{ "success": false, "error": "Ride not found" }` |
+| 503 | `AGENT_WRITE_TOKEN` is unset. `{ "success": false, "error": "Agent write is not configured" }` |
+| 500 | The owner cannot be resolved, or the update failed |
+
+### `DELETE /api/agent/rides/[id]/analysis`
+
+Removes `coachAnalysis` from that ride. Same bearer token as `PUT`. No body. Other activity fields stay as they are. A ride that exists but has no note still returns 200.
+
+| Status | When |
+| --- | --- |
+| 200 | `{ "success": true, "data": { "coachAnalysis": null } }` |
+| 401 | Missing or wrong bearer token |
+| 404 | Unknown id, malformed id, or another user's ride |
+| 503 | `AGENT_WRITE_TOKEN` is unset |
+| 500 | The owner cannot be resolved, or the update failed |
+
+```bash
+curl -s -X PUT \
+  -H "Authorization: Bearer YOUR_AGENT_WRITE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"**Soglia** ben gestita.\n- Tenuta in Z4 per 20 minuti"}' \
+  "https://<host>/api/agent/rides/<rideId>/analysis"
+```
 
 ### `GET /api/agent/analytics/power-curve`
 
